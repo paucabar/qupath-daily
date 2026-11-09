@@ -1,34 +1,36 @@
 /**
- * Detects lipid droplets (BODIPY, AF488) as small bright spots and adds them as "Lipid droplet"
- * detections. Written for stitched widefield muscle sections; works on any 2D image with a pixel
- * size and named channels.
+ * Spot detector: finds small bright spots in one channel (e.g. lipid droplets stained with BODIPY,
+ * puncta, vesicles) and adds them as detections of class spotClassName ("Spot" by default).
+ * Works on any 2D image with a pixel size and named channels; large images are processed in tiles.
  *
  * Method: multi-scale Laplacian of Gaussian (LoG) blob detection, like TrackMate's LoG detector or
  * skimage blob_log, done with ImageJ 1 (bundled with QuPath; TrackMate is not):
- *   - the channel is read at full resolution in tiles (with an overlap so no droplet is cut)
+ *   - the channel is read at full resolution in tiles (with an overlap so no spot is cut)
  *   - for each scale sigma, response = sigma^2 x (-Laplacian of the Gaussian-blurred image); the
  *     sigma^2 makes scales comparable, and each pixel keeps its best scale. A bright blob of radius
  *     r answers most strongly at sigma = r / sqrt(2)
  *   - noise differs a lot between scales (the finest scale sees single-pixel shot noise), so each
  *     scale's response is divided by its own noise SD (robust SD, estimated once per parent from
- *     sample tiles). Droplets = ImageJ Find Maxima (MaximumFinder) on the best of these
+ *     sample tiles). Spots = ImageJ Find Maxima (MaximumFinder) on the best of these
  *     signal-to-noise maps, prominence = kNoise; the size comes from the best unscaled response
- *   - BIG THINGS (bright structures larger than maxDiameterMicrons, e.g. the saturated blobs) are
+ *   - BIG THINGS (bright structures larger than maxDiameterMicrons, e.g. saturated blobs) are
  *     rejected without an intensity threshold: a maximum is dropped if the response at a scale
- *     beyond the droplet range is stronger than its best droplet-scale response.
+ *     beyond the spot range is stronger than its best spot-scale response.
  *     Optional extra: bigBlobThreshold > 0 also masks every bright region (raw > threshold) wider
- *     than a droplet, plus a margin, so spots on the rims of big blobs are dropped too
+ *     than a spot, plus a margin, so spots on the rims of big blobs are dropped too
  *   - optional intensity filter: minIntensity / maxIntensity > 0 keep only spots whose raw value at
  *     the centre (same channel) is within the range
+ * Where it runs: the selected annotations if any; otherwise the annotations of targetClassName;
+ * if none match, the whole image.
  * Output:
- *   - "Lipid droplet" detections, circles of the estimated diameter, with "Diameter µm",
+ *   - spot detections (class spotClassName), circles of the estimated diameter, with "Diameter µm",
  *     "Area µm²" (from the scale, an estimate, not a segmentation), "Peak <channel>" (raw value at
  *     the centre), "LoG response" and "SNR"
- *   - parent (or image root): droplet count, droplets per mm², noise SD per scale used
- * Re-running replaces every "Lipid droplet" whose centre is inside the region (also ones left at the
- * image root by an earlier whole-image run); nothing else is touched.
- * Droplets are added as children of the parent annotation, not of fibres. To count per fibre later,
- * run Objects > Annotations > Resolve hierarchy (slow with many objects) or count by fibre ROI.
+ *   - parent (or image root): "Spots", "Spots per mm²", noise SD per scale used
+ * Re-running replaces every spotClassName detection whose centre is inside the region (also ones
+ * left at the image root by an earlier whole-image run); nothing else is touched.
+ * Spots are added as children of the parent annotation. To count them per cell or per fibre later,
+ * run Objects > Annotations > Resolve hierarchy (slow with many objects) or count by ROI.
  *
  * The threshold is relative to each image's own noise. Images of one exposure set have similar
  * noise; compare the printed noise SDs if counts between images look off.
@@ -53,26 +55,26 @@ import qupath.lib.regions.RegionRequest
 import qupath.lib.roi.ROIs
 
 // ── Configuration ────────────────────────────────────────────────────────────
-def channelName              = "AF488"   // BODIPY
+// Where to run: selected annotations if any; otherwise the annotations of targetClassName.
+// If none match, the whole image.
+def targetClassName          = ""        // class name, null (all), or "" (unclassified)
+def spotClassName            = "Spot"    // class given to the detected spots
 
-double minDiameterMicrons    = 0.7       // smallest droplet (0.4 µm = ~2.5 px at 0.158 µm/px)
-double maxDiameterMicrons    = 2.0       // largest droplet; 3 µm² = 1.95 µm across
+def channelName              = "AF488"   // channel to detect spots in (as named in Brightness & Contrast)
+
+double minDiameterMicrons    = 0.7       // smallest spot (0.4 µm = ~2.5 px at 0.158 µm/px)
+double maxDiameterMicrons    = 2.0       // largest spot; 3 µm² = 1.95 µm across
 int    nScales               = 6         // scales between min and max (geometric)
 
-double kNoise                = 5.0       // a droplet must stand kNoise noise SDs above its surroundings
+double kNoise                = 5.0       // a spot must stand kNoise noise SDs above its surroundings
 
 // Intensity filter on each spot's raw value at its centre ("Peak <channel>"), same channel as above.
 // 0 = off. The printed raw p50/p99/p99.9 per region help to pick values.
 double minIntensity          = 0         // keep spots with peak >= this
 double maxIntensity          = 0         // keep spots with peak <= this
 
-double bigBlobThreshold      = 0         // > 0: also mask bright regions (raw > this) wider than a droplet
+double bigBlobThreshold      = 0         // > 0: also mask bright regions (raw > this) wider than a spot
 double bigBlobMarginMicrons  = 1.0       // margin added around those regions
-
-// Where to run: selected annotations if any; otherwise the annotations of targetClassName.
-// If none match, the whole image.
-def targetClassName          = ""      // class name, null (all), or "" (unclassified)
-def dropletClassName         = "Lipid droplet"
 
 int tileSize                 = 2048      // px at full resolution, before overlap
 int nThreads                 = Math.max(1, Runtime.getRuntime().availableProcessors() - 1)
@@ -97,7 +99,7 @@ if (ch < 0) {
     return
 }
 
-// Scales: sigma = radius / sqrt(2); one extra "big" scale at twice the largest droplet radius
+// Scales: sigma = radius / sqrt(2); one extra "big" scale at twice the largest spot radius
 double rMinPx = minDiameterMicrons / 2 / pixelSize
 double rMaxPx = maxDiameterMicrons / 2 / pixelSize
 double[] sigmas = new double[nScales]
@@ -110,7 +112,7 @@ int pad = (int) Math.ceil(3 * sigmaBig) + 2
 double bigOpenRadius   = rMaxPx + 1
 double bigMarginRadius = bigOpenRadius + bigBlobMarginMicrons / pixelSize
 
-println "${name}: ${channelName}, ${String.format('%.3f', pixelSize)} µm/px, droplet diameter " +
+println "${name}: ${channelName}, ${String.format('%.3f', pixelSize)} µm/px, spot diameter " +
         "${minDiameterMicrons}-${maxDiameterMicrons} µm, sigmas ${sigmas.collect { String.format('%.2f', it) }} px, big ${String.format('%.2f', sigmaBig)} px"
 
 // ── Parents ──────────────────────────────────────────────────────────────────
@@ -129,7 +131,7 @@ if (parents.isEmpty()) {
 }
 println "Running on: " + parents.collect { it == null ? "whole image" : (it.getName() ?: it.getPathClass()?.toString() ?: "unclassified annotation") }
 
-def dropletClass = getPathClass(dropletClassName)
+def spotClass = getPathClass(spotClassName)
 def plane = ImagePlane.getDefaultPlane()
 
 for (PathObject parent in parents) {
@@ -194,7 +196,7 @@ for (PathObject parent in parents) {
             for (int i = 0; i < pts.npoints; i++) {
                 int px = pts.xpoints[i], py = pts.ypoints[i]
                 int fx = px + (int) ox, fy = py + (int) oy
-                // keep only maxima in the core tile (each droplet once), inside the parent
+                // keep only maxima in the core tile (each spot once), inside the parent
                 if (fx < (int) t[0] || fy < (int) t[1] || fx >= (int) t[0] + (int) t[2] || fy >= (int) t[1] + (int) t[3])
                     continue
                 if (roi && !roi.contains(fx + 0.5, fy + 0.5))
@@ -212,7 +214,7 @@ for (PathObject parent in parents) {
                 }
                 double rad = sigmas[scale[idx]] * Math.sqrt(2)
                 def det = PathObjects.createDetectionObject(
-                        ROIs.createEllipseROI(fx + 0.5 - rad, fy + 0.5 - rad, 2 * rad, 2 * rad, plane), dropletClass)
+                        ROIs.createEllipseROI(fx + 0.5 - rad, fy + 0.5 - rad, 2 * rad, 2 * rad, plane), spotClass)
                 def ml = det.getMeasurementList()
                 ml.put("Diameter µm", 2 * rad * pixelSize)
                 ml.put("Area µm²", Math.PI * rad * rad * pixelSize * pixelSize)
@@ -223,7 +225,7 @@ for (PathObject parent in parents) {
             }
             int n = done.incrementAndGet()
             if (n % Math.max(1, (int) (tiles.size() / 10)) == 0 || n == tiles.size())
-                println "  ${label}: ${n}/${tiles.size()} tiles, ${found.size()} droplets"
+                println "  ${label}: ${n}/${tiles.size()} tiles, ${found.size()} spots"
         } as Runnable)
     }
     try {
@@ -232,10 +234,10 @@ for (PathObject parent in parents) {
         pool.shutdown()
     }
 
-    // Replace previous droplets in this region: any "Lipid droplet" whose centre is inside it, wherever
+    // Replace previous spots in this region: any spotClassName whose centre is inside it, wherever
     // it sits in the hierarchy (e.g. left at the image root by an earlier whole-image run)
     def old = getDetectionObjects().findAll { det ->
-        det.getPathClass() == dropletClass &&
+        det.getPathClass() == spotClass &&
                 (roi == null || roi.contains(det.getROI().getCentroidX(), det.getROI().getCentroidY()))
     }
     if (old) hierarchy.removeObjects(old, true)
@@ -250,11 +252,11 @@ for (PathObject parent in parents) {
     double areaMm2 = (roi ? roi.getArea() : (double) server.getWidth() * server.getHeight()) * pixelSize * pixelSize / 1e6
     def target = parent ?: hierarchy.getRootObject()
     def ml = target.getMeasurementList()
-    ml.put("Lipid droplets", dets.size())
-    ml.put("Lipid droplets per mm²", dets.size() / areaMm2)
+    ml.put("Spots", dets.size())
+    ml.put("Spots per mm²", dets.size() / areaMm2)
     for (int i = 0; i < nScales; i++)
-        ml.put("Lipid droplet noise SD, ${String.format('%.2f', 2 * Math.sqrt(2) * sigmas[i] * pixelSize)} µm".toString(), noise[i])
-    println "${label}: ${dets.size()} droplets (${String.format('%.0f', dets.size() / areaMm2)} per mm²), " +
+        ml.put("Spot noise SD, ${String.format('%.2f', 2 * Math.sqrt(2) * sigmas[i] * pixelSize)} µm".toString(), noise[i])
+    println "${label}: ${dets.size()} spots (${String.format('%.0f', dets.size() / areaMm2)} per mm²), " +
             "${nRejectedBig.get()} maxima rejected as big structures, " +
             "${nRejectedIntensity.get()} outside intensity ${minIntensity > 0 ? minIntensity : '-'}..${maxIntensity > 0 ? maxIntensity : '-'}, " +
             "replaced ${old.size()} old"
@@ -332,7 +334,7 @@ class LoG {
         return out
     }
 
-    // bright regions wider than a droplet: (raw > thr), opened with openRadius, dilated to marginRadius
+    // bright regions wider than a spot: (raw > thr), opened with openRadius, dilated to marginRadius
     static byte[] bigMask(float[] raw, int w, int h, float thr, double openRadius, double marginRadius) {
         def bp = new ByteProcessor(w, h)
         byte[] b = (byte[]) bp.getPixels()

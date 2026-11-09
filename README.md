@@ -57,11 +57,12 @@ Python helper for training InstanSeg on data exported from QuPath, used outside 
 
 ### **detection_extensions/**
 Scripts for cell detection using external models and extensions (e.g., StarDist, Cellpose, ImageJ).
-- `detect_lipid_droplets.groovy`: multi-scale LoG spot detector for small bright spots (e.g. BODIPY lipid droplets), using the ImageJ bundled with QuPath.
+- `log_spot_detection.groovy`: multi-scale LoG spot detector for small bright spots (e.g. lipid droplets, puncta), using the ImageJ bundled with QuPath.
+  - Spots get the class `Spot` (configurable), with diameter, peak intensity and SNR; each parent gets a spot count and spots per mm².
   - The threshold is relative to each image's own noise, measured separately at each scale.
   - Big bright structures larger than the spot size range are rejected.
   - Optional min/max intensity filter on each spot's peak value in the same channel.
-  - It runs in the selected annotations, or the annotations of a class, or on the whole image; re-running replaces earlier spots in the region.
+  - It runs in the selected annotations, or the annotations of `targetClassName`, or on the whole image; re-running replaces earlier spots in the region.
 - `cpsam_detection_live_cell_imaging.groovy` — **Requires QuPath 0.5.0 + qupath-extension-cellpose 0.9.3.** In QuPath 0.7.0, the extension does not correctly use the timepoint from the annotation ROI when exporting image tiles, causing all frames to be detected using frame 0 data. This is a known regression; do not run this script in QuPath 0.7.0 until a fix is confirmed.
 - `instanseg_detection.groovy`: InstanSeg detection with a custom or downloaded model folder (rdf.yaml + instanseg.pt).
   - Input channels are given by name or index, and the output channel is selectable (e.g. cells only from a nuclei+cells model).
