@@ -1,12 +1,21 @@
+/**
+ * Skeleton analysis of annotation outlines: each annotation is rasterised, skeletonised (ImageJ, 8-connected)
+ * and its skeleton measured: branches, junctions, endpoints, branch lengths and the longest shortest path.
+ * The measurements follow the definitions of the Fiji AnalyzeSkeleton plugin (Arganda-Carreras et al. 2010,
+ * Microsc Res Tech 73:1019-1029), reimplemented here; leaf branches shorter than minBranchLength are pruned.
+ *
+ * Lengths are measured in pixels (names end in "(px)"); calibrated copies in µm are added when the image
+ * has a pixel size.
+ */
+
 import ij.ImagePlus
 import ij.ImageStack
-import ij.IJ
 import ij.process.ByteProcessor
 import ij.process.ColorProcessor
 import ij.process.ImageProcessor
 
 // ── Configuration ────────────────────────────────────────────────────────────
-def targetClassName  = "YOUR_CLASS_NAME"
+def targetClassName  = "YOUR_CLASS_NAME"  // class name, null (all), or "" (unclassified)
 def minAreaPixels    = 50                // annotations smaller than this are skipped
 def minBranchLength  = 3.0              // leaf branches shorter than this (pixels) are pruned
 // Indices of annotations to show as 2-slice ImageJ stacks (mask | skeleton).
@@ -14,7 +23,12 @@ def minBranchLength  = 3.0              // leaf branches shorter than this (pixe
 def debugIndices     = [] as Set
 // ─────────────────────────────────────────────────────────────────────────────
 
-def annotations = getAnnotationObjects().findAll { it.getPathClass()?.toString() == targetClassName }
+def annotations = getAnnotationObjects().findAll {
+    if (targetClassName == null) return true
+    if (targetClassName == "") return it.getPathClass() == null
+    return it.getPathClass() == getPathClass(targetClassName)
+}
+def cal = getCurrentServer().getPixelCalibration()
 if (annotations.isEmpty()) {
     print "No annotations of class '${targetClassName}' found."
     return
@@ -80,28 +94,25 @@ annotations.eachWithIndex { annotation, idx ->
 
     // Build a bounding-box-sized binary mask using QuPath's own containment test —
     // correct for all ROI types (polygon, ellipse, rectangle, area ROIs with holes).
-    def x0 = (int) qpRoi.getBoundsX()
-    def y0 = (int) qpRoi.getBoundsY()
-    def w  = (int) Math.ceil(qpRoi.getBoundsWidth())  + 2
-    def h  = (int) Math.ceil(qpRoi.getBoundsHeight()) + 2
+    // Pixel centres are tested, and the box has a 1-pixel background margin on every side.
+    def x0 = (int) Math.floor(qpRoi.getBoundsX()) - 1
+    def y0 = (int) Math.floor(qpRoi.getBoundsY()) - 1
+    def w  = (int) Math.ceil(qpRoi.getBoundsX() + qpRoi.getBoundsWidth())  - x0 + 2
+    def h  = (int) Math.ceil(qpRoi.getBoundsY() + qpRoi.getBoundsHeight()) - y0 + 2
 
     def bp = new ByteProcessor(w, h)
     for (int py = 0; py < h; py++)
         for (int px = 0; px < w; px++)
-            if (qpRoi.contains(px + x0, py + y0)) bp.set(px, py, 255)
+            if (qpRoi.contains(px + x0 + 0.5, py + y0 + 0.5)) bp.set(px, py, 255)
 
     // Preserve original mask for debug display before it is modified in-place.
     def origBp = debugIndices.contains(idx) ? bp.duplicate() : null
 
-    // Skeletonize checks isBinary() before running; isBinary() returns false on a
-    // freshly-built ByteProcessor because no threshold is set. setThreshold() flags
-    // the image as binary without touching pixel values — avoiding Make Binary, which
-    // auto-thresholds and can invert the image when background pixels outnumber
-    // foreground pixels in the bounding box.
+    // Skeletonize with an explicit foreground value (255), so the result does not depend on
+    // ImageJ's "Black background" preference (as IJ.run("Skeletonize") would).
     def maskImp = new ImagePlus("skel_${idx}", bp)
-    maskImp.getProcessor().setThreshold(128, 255, ImageProcessor.NO_LUT_UPDATE)
-    IJ.run(maskImp, "Skeletonize", "")
     def skelBp = (ByteProcessor) maskImp.getProcessor()
+    skelBp.skeletonize(255)
     postThin(skelBp)
 
     if (skelBp.getStatistics().mean == 0) {
@@ -409,10 +420,17 @@ annotations.eachWithIndex { annotation, idx ->
     ml.put("Skeleton: Junction Pixels",       nJunctions as double)
     ml.put("Skeleton: Endpoint Pixels",       nEndpoints as double)
     ml.put("Skeleton: Slab Pixels",           nSlabs as double)
-    ml.put("Skeleton: Total Branch Length",   totalLen)
-    ml.put("Skeleton: Avg Branch Length",     avgLen)
-    ml.put("Skeleton: Max Branch Length",     maxLen)
-    ml.put("Skeleton: Longest Shortest Path", longestShortestPath)
+    ml.put("Skeleton: Total Branch Length (px)",   totalLen)
+    ml.put("Skeleton: Avg Branch Length (px)",     avgLen)
+    ml.put("Skeleton: Max Branch Length (px)",     maxLen)
+    ml.put("Skeleton: Longest Shortest Path (px)", longestShortestPath)
+    if (cal.hasPixelSizeMicrons()) {
+        double um = cal.getAveragedPixelSizeMicrons()
+        ml.put("Skeleton: Total Branch Length (µm)",   totalLen * um)
+        ml.put("Skeleton: Avg Branch Length (µm)",     avgLen * um)
+        ml.put("Skeleton: Max Branch Length (µm)",     maxLen * um)
+        ml.put("Skeleton: Longest Shortest Path (µm)", longestShortestPath * um)
+    }
     ml.close()
     print "ROI ${idx}: branches=${nBranches} junctions=${nJPruned} endpoints=${nEPruned} lsp=${String.format('%.1f', longestShortestPath)}"
     measured++

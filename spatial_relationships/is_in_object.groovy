@@ -1,10 +1,22 @@
-import qupath.lib.objects.PathAnnotationObject
-import qupath.lib.measurements.MeasurementList
+/**
+ * Adds a 0/1 measurement to each source annotation telling whether it lies in an annotation of the container
+ * class on the same plane (z/t).
+ *
+ * mode = "inside":     1 only if the source is completely inside a container (outline touching allowed).
+ * mode = "intersects": 1 if the source touches or overlaps a container at all.
+ * For the fraction of each object that overlaps a class, see peripheral_overlap_with_class.groovy.
+ */
 
 // ── Configuration ────────────────────────────────────────────────────────────
 def sourceClassName    = "YOUR_SOURCE_CLASS"     // class to test for containment
 def containerClassName = "YOUR_CONTAINER_CLASS"  // class acting as the container
+def mode               = "inside"                // "inside" or "intersects" (see above)
 // ─────────────────────────────────────────────────────────────────────────────
+
+if (!(mode in ["inside", "intersects"])) {
+    println "ERROR: mode must be \"inside\" or \"intersects\", not \"${mode}\""
+    return
+}
 
 def annotations = getAnnotationObjects()
 
@@ -19,25 +31,21 @@ if (sourceAnnotations.isEmpty() || containerAnnotations.isEmpty()) {
     return
 }
 
-def cal = getCurrentServer().getPixelCalibration()
+def measurementName = mode == "inside" ? "In ${containerClassName} (bool)" : "Intersects ${containerClassName} (bool)"
 
 sourceAnnotations.each { source ->
     def sourceGeom  = source.getROI().getGeometry()
     def sourcePlane = source.getROI().getImagePlane()
-    def isInContainer = 0
-
-    containerAnnotations.each { container ->
+    def found = containerAnnotations.any { container ->
         if (container.getROI().getImagePlane() != sourcePlane)
-            return  // skip containers on different planes
-
+            return false  // skip containers on different planes
         def containerGeom = container.getROI().getGeometry()
-        if (sourceGeom.distance(containerGeom) <= 0)
-            isInContainer = 1
+        return mode == "inside" ? containerGeom.covers(sourceGeom) : containerGeom.intersects(sourceGeom)
     }
 
     def ml = source.getMeasurementList()
-    ml.put("In ${containerClassName} (bool)", isInContainer as double)
+    ml.put(measurementName, found ? 1d : 0d)
     ml.close()
 }
 
-println "Done! Containment parameter added to ${sourceAnnotations.size()} ${sourceClassName} annotations."
+println "Done! '${measurementName}' added to ${sourceAnnotations.size()} ${sourceClassName} annotations."

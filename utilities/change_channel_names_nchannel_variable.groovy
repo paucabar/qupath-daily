@@ -18,4 +18,8 @@ if (nChannels == 3) {
     setChannelNames(imageData, *channelNames3)
 } else if (nChannels == 4) {
     setChannelNames(imageData, *channelNames4)
+} else {
+    println "${server.getMetadata().getName()}: ${nChannels} channels - no names configured for this channel count, unchanged"
+    return
 }
+println "Channel names: ${server.getMetadata().getChannels()*.getName()}"

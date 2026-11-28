@@ -1,5 +1,10 @@
-import qupath.lib.objects.PathAnnotationObject
-import qupath.lib.measurements.MeasurementList
+/**
+ * Adds to each source annotation the distance to the nearest annotation of the target class on the same
+ * plane (z/t), in calibrated units.
+ *
+ * The distance is edge to edge (between outlines), so it is 0 for objects that touch or overlap.
+ * NaN is written when there is no target annotation on the same plane.
+ */
 
 // ── Configuration ────────────────────────────────────────────────────────────
 def sourceClassName = "YOUR_SOURCE_CLASS"  // class to measure from
@@ -23,26 +28,26 @@ def cal = getCurrentServer().getPixelCalibration()
 def pixelSize = cal.getAveragedPixelSize()
 def unit = cal.getPixelWidthUnit()
 
+int nWithoutTarget = 0
 sourceAnnotations.each { source ->
     def sourceGeom = source.getROI().getGeometry()
     def sourcePlane = source.getROI().getImagePlane()
 
-    def minDistance = Double.MAX_VALUE
-
+    def minDistance = Double.NaN
     targetAnnotations.each { target ->
         if (target.getROI().getImagePlane() != sourcePlane)
             return  // skip targets on different planes
-
-        def targetGeom = target.getROI().getGeometry()
-        def distance = sourceGeom.distance(targetGeom)
-        if (distance < minDistance)
+        def distance = sourceGeom.distance(target.getROI().getGeometry())
+        if (Double.isNaN(minDistance) || distance < minDistance)
             minDistance = distance
     }
+    if (Double.isNaN(minDistance))
+        nWithoutTarget++
 
-    def distanceCalibrated = minDistance * pixelSize
     def ml = source.getMeasurementList()
-    ml.put("Distance to nearest ${targetClassName} (${unit})", distanceCalibrated as double)
+    ml.put("Distance to nearest ${targetClassName} (${unit})", minDistance * pixelSize)  // NaN stays NaN
     ml.close()
 }
 
-println "Done! Distance measurements added to ${sourceAnnotations.size()} ${sourceClassName} annotations."
+println "Done! Distance measurements added to ${sourceAnnotations.size()} ${sourceClassName} annotations" +
+        (nWithoutTarget ? " (${nWithoutTarget} without a ${targetClassName} on the same plane: NaN)." : ".")

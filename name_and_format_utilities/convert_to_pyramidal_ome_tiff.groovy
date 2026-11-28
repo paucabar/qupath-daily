@@ -15,7 +15,8 @@ import qupath.lib.images.writers.ome.OMEPyramidWriter
 
 // ── Configuration ────────────────────────────────────────────────────────────
 def channelNames   = []       // [] = keep the existing names; else one name per channel, e.g. ['DAPI', 'CD3', 'CD20']
-def outputNameFrom = "file"   // "file" (image file name) or "folder" (parent folder name, for generic file names like R1_Merged)
+def outputNameFrom = "file"   // "file" (image name, incl. the series name for multi-series files such as .lif/.czi)
+                             // or "folder" (parent folder name, for generic file names like R1_Merged; single-series files)
 def outputDir      = null     // null = "pyramidal" folder next to each original; or an absolute path
 int tileSize       = 256
 int pyramidScaling = 4        // downsample factor between pyramid levels
@@ -38,10 +39,13 @@ println "Channels: ${server.getMetadata().getChannels()*.getName()}"
 
 def outFolder = outputDir ? new File(outputDir) : new File(inputFile.getParentFile(), 'pyramidal')
 outFolder.mkdirs()
+// The image name includes the series for multi-series files (e.g. "sample.lif - Series001"), so every
+// series gets its own output file
+def imageName = server.getMetadata().getName()
 def baseName = outputNameFrom == "folder" ?
         inputFile.getParentFile().getName() :
-        inputFile.getName().replaceAll(/(?i)(\.ome)?\.tiff?$/, '')
-def outFile = new File(outFolder, baseName.replaceAll(/\s+/, '_') + '_pyramid.ome.tif')
+        imageName.replaceAll(/(?i)(\.ome)?\.tiff?(?= - |$)/, '')
+def outFile = new File(outFolder, baseName.replaceAll(/[^A-Za-z0-9._-]+/, '_') + '_pyramid.ome.tif')
 
 if (outFile.exists()) {
     println "Skipping (already exists): ${outFile}"

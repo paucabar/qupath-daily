@@ -1,3 +1,6 @@
+// Renames the current project entry to <parent folder>_<file name without extension>.
+// Run for project to rename all entries.
+
 import qupath.lib.images.servers.ServerTools
 
 // ── Configuration ────────────────────────────────────────────────────────────
@@ -32,7 +35,8 @@ ServerTools.setImageName(server, newName)
 def entry = project.getEntry(imageData)
 entry.setImageName(newName)
 
-// Refresh project
-getQuPath().refreshProject()
+// Save the new name, and refresh the project list in the GUI (no-op when run headless)
+project.syncChanges()
+getQuPath()?.refreshProject()
 
 print "Renamed project entry to: ${newName}"

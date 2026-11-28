@@ -3,6 +3,8 @@ import qupath.lib.objects.PathAnnotationObject
 import qupath.lib.roi.interfaces.ROI
 import static qupath.lib.gui.scripting.QPEx.*
 
+// Converts annotations to detections, keeping class, name and measurements (child objects are kept).
+
 // ── Configuration ────────────────────────────────────────────────────────────
 def targetClassName = "YOUR_TARGET_CLASS"  // class name, null (all), or "" (unclassified)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -17,7 +19,10 @@ else
 
 removeObjects(annotationsToConvert, true)
 def newDetections = annotationsToConvert.collect { annotation ->
-    PathObjects.createDetectionObject(annotation.getROI(), annotation.getPathClass())
+    def d = PathObjects.createDetectionObject(annotation.getROI(), annotation.getPathClass())
+    d.setName(annotation.getName())
+    d.getMeasurementList().putAll(annotation.getMeasurementList())
+    d
 }
 addObjects(newDetections)
 

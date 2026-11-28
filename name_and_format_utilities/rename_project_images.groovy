@@ -1,8 +1,11 @@
+// Renames the current project entry to <parent folder>_<file name>, after removing an optional suffix from the
+// folder name (e.g. "Cycle") and the file extension. Run for project to rename all entries.
+
 import qupath.lib.images.servers.ServerTools
 
 // ── Configuration ────────────────────────────────────────────────────────────
-def folderSuffixToStrip = /[_ ]?Cycle$/  // regex: suffix to remove from parent folder name
-def extensionPattern    = /\.oif.*$/     // regex: file extension (and anything after) to strip
+def folderSuffixToStrip = null           // regex: suffix to remove from the parent folder name, e.g. /[_ ]?Cycle$/; null = none
+def extensionPattern    = /\.[^.]+$/     // regex: file extension (and anything after) to strip, e.g. /\.oif.*$/
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Get project & current image
@@ -20,8 +23,9 @@ def parentFolderName = fileImage.getParentFile().getName()
 // Replace spaces with underscores
 parentFolderName = parentFolderName.replaceAll("\\s+", "_")
 
-// Remove trailing "_Cycle", " Cycle", or "Cycle"
-parentFolderName = parentFolderName.replaceFirst(folderSuffixToStrip, "")
+// Remove the configured suffix (e.g. trailing "_Cycle", " Cycle" or "Cycle")
+if (folderSuffixToStrip != null)
+    parentFolderName = parentFolderName.replaceFirst(folderSuffixToStrip, "")
 
 // Get image name without extension & trailing extra text
 def imageName = fileImage.getName()
@@ -37,7 +41,8 @@ ServerTools.setImageName(server, newName)
 def entry = project.getEntry(imageData)
 entry.setImageName(newName)
 
-// Refresh project
-getQuPath().refreshProject()
+// Save the new name, and refresh the project list in the GUI (no-op when run headless)
+project.syncChanges()
+getQuPath()?.refreshProject()
 
 print "Renamed project entry to: ${newName}"
