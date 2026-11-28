@@ -7,10 +7,15 @@ instead; both use the same underlying scripts.
 
 ## Prerequisites
 
-- The `cellpose-sam` conda environment, activated:
+- A conda environment with Cellpose 4 (Cellpose-SAM), here called `cellpose-sam`, activated:
   ```
+  conda create -n cellpose-sam python=3.10
   conda activate cellpose-sam
+  pip install "cellpose>=4" matplotlib
   ```
+  Tested with Python 3.10 and cellpose 4.0.8. `matplotlib` is optional (loss plot). For GPU training, install the CUDA build of PyTorch first,
+  following the instructions at https://pytorch.org; otherwise PyTorch runs on the CPU. For the
+  notebook, also install `jupyter` (or register the environment as a kernel in an existing Jupyter).
 - All commands below are run from inside this folder (`training_template/`,
   or your own copy of it).
 
@@ -67,6 +72,45 @@ python split_data.py data/ --overwrite
 # Reproduce the exact same split later (e.g. to compare two training runs)
 python split_data.py data/ --seed 42
 ```
+
+### Keeping related images together (time-lapse, several fields per well)
+
+By default each image is assigned to a split on its own. If you exported
+several frames of the same time-lapse, consecutive frames are nearly
+identical: splitting them independently puts the same cells in both the
+training and the test set, and the test score overestimates how well the
+model works on new data. Group the images so that every group ends up whole
+in one split:
+
+```
+# One group per exported image/stack: removes the _slice<z>_frame<t> (or
+# _frame<t>) and _roi<i> suffixes added by the export scripts, so all frames, z-slices or
+# regions exported from the same image form one group (slide03_roi1, slide03_roi2, ... -> slide03)
+python split_data.py data/ --group_by stack
+
+# Choose the test groups yourself (recommended: decide before annotating)
+python split_data.py data/ --group_by stack --test_groups slide03,slide07
+
+# One group per subfolder (multi-dataset layout), e.g. one folder per plate,
+# slide or experiment
+python split_data.py data/ --group_by folder
+
+# Any other grouping with a regular expression: the first capture group is the
+# group name. By well, for names such as plate1_B03_field2:
+python split_data.py data/ --group_pattern "_([A-H]\d{2})_"
+
+# By the first part of the name, e.g. animal or slide (mouse12 in mouse12_section3):
+python split_data.py data/ --group_pattern "^([^_]+)_"
+```
+
+The script prints the groups it found; check them before training. A pattern
+that matches nothing in a file name stops the script with an error naming that
+file.
+
+With grouping, `--test_fraction` and `--eval_fraction` are approximate,
+because whole groups are drawn until the requested fraction is reached. The
+script prints the images and groups in each split; with only a few large
+groups, check that the test set is not much larger or smaller than intended.
 
 ## Step 3 — Train
 
@@ -149,6 +193,15 @@ dataset, which shows which dataset a model is weakest on — i.e. where annotati
 more would pay. Results go to `evaluation/per_image_ap.csv` and
 `evaluation/summary.csv`.
 
+The test set is also the set whose loss you watched during training (Step 4), so
+choosing the number of epochs or a checkpoint from it makes its scores slightly
+optimistic. If you created an eval set in Step 2, score the final model on it once,
+at the end, and report that number:
+
+```
+python evaluate_models.py --models cpsam models/my_model --test_dir data/splits/eval
+```
+
 ```
 # Also write the predicted labels as TIFFs, to look at the disagreements
 python evaluate_models.py --models cpsam models/my_model --save_masks
@@ -157,9 +210,10 @@ python evaluate_models.py --models cpsam models/my_model --save_masks
 python evaluate_models.py --models cpsam models/my_model --reuse_masks --no_gpu
 ```
 
-Two things to keep in mind when reading the numbers. The split is per file, so
-if several files are crops of one image, that image can contribute to both sides
-and the scores are optimistic as an estimate of generalisation to new images.
+Two things to keep in mind when reading the numbers. With the default split
+(`--group_by file`), if several files are frames or crops of one image, that image
+can contribute to both sides and the scores are optimistic as an estimate of
+generalisation to new images; group the split (Step 2) to avoid this.
 And if the masks were made by curating some model's predictions, that model is
 partly being scored against its own output.
 

@@ -19,10 +19,17 @@ If data/ holds one subfolder per dataset, results are also broken down by datase
 dataset a model is weakest on, i.e. where annotating more would pay. The breakdown is read from the
 layout of --data_root, because the split folders pool every dataset together.
 
-Two things to keep in mind when reading the numbers. The split is per file, so if several files are
-crops of the same image, one image can contribute to both sides and the scores are optimistic as an
-estimate of generalisation to new images. And if the masks were made by curating some model's
-predictions, that model is partly being scored against its own output.
+Two things to keep in mind when reading the numbers. With the default split (split_data.py
+--group_by file), each file is assigned on its own, so if several files are frames or crops of the
+same image, one image can contribute to both sides and the scores are optimistic as an estimate of
+generalisation to new images; split with --group_by stack or --group_pattern to avoid this. And if
+the masks were made by curating some model's predictions, that model is partly being scored against
+its own output.
+
+Evaluation is 2D: each test image must be a single plane (Y, X), or (Y, X, C) / (C, Y, X) for
+multichannel images, as exported by the qupath-daily export scripts.
+
+The tp/fp/fn and F1 columns are always computed at IoU 0.5, whether or not 0.5 is in --thresholds.
 """
 
 import argparse
@@ -198,6 +205,12 @@ def main() -> None:
           + ", ".join(f"{d} {pair_datasets.count(d)}" for d in sorted(set(pair_datasets))))
 
     thresholds = list(args.thresholds)
+    # tp/fp/fn and F1 are reported at IoU 0.5: evaluate at 0.5 too, even if not requested
+    i05 = next((j for j, t in enumerate(thresholds) if abs(t - 0.5) < 1e-9), None)
+    eval_thresholds = thresholds if i05 is not None else thresholds + [0.5]
+    if i05 is None:
+        i05 = len(thresholds)
+    n_requested = len(thresholds)
     out_dir = long_path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -227,7 +240,7 @@ def main() -> None:
             predictions.append(prediction)
             print(f"  {stem[:60]:<60} {int(prediction.max()):>5} objects ({source})")
 
-        ap, tp, fp, fn = metrics.average_precision(truths, predictions, threshold=thresholds)
+        ap, tp, fp, fn = metrics.average_precision(truths, predictions, threshold=eval_thresholds)
 
         if args.save_masks:
             mask_dir.mkdir(parents=True, exist_ok=True)
@@ -242,10 +255,10 @@ def main() -> None:
                 "image": stem,
                 "n_true": int(truths[i].max()),
                 "n_pred": int(predictions[i].max()),
-                "tp@0.5": int(tp[i, 0]),
-                "fp@0.5": int(fp[i, 0]),
-                "fn@0.5": int(fn[i, 0]),
-                "mean_ap": float(ap[i].mean()),
+                "tp@0.5": int(tp[i, i05]),
+                "fp@0.5": int(fp[i, i05]),
+                "fn@0.5": int(fn[i, i05]),
+                "mean_ap": float(ap[i, :n_requested].mean()),
             }
             for j, threshold in enumerate(thresholds):
                 row[f"ap@{threshold:g}"] = float(ap[i, j])
