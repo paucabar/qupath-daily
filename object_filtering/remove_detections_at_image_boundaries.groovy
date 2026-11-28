@@ -1,55 +1,41 @@
 /**
- * Remove detections that touch (or are within a set distance of) the image border.
+ * Remove detections that touch (or are within a set distance of) the image border, e.g. cells cut by
+ * the edge of the field of view, whose size and shape cannot be measured.
  *
- * Detection-native counterpart to remove_annotations_at_image_boundaries.groovy: since the
- * objects are already detections, no annotation<->detection conversion or temporary full-image
- * annotation is needed - the image bounds are used directly as the boundary reference.
+ * Works on every z-slice and timepoint. Detection counterpart of remove_annotations_at_image_boundaries.groovy.
  *
- * Written for https://forum.image.sc/t/remove-detected-objects-touching-annotations-border/49053
+ * An object is within distancePixels of the border when its bounding box is: for the straight edges of the
+ * image this is the same as the minimum distance from the object outline to the edge.
  *
- * @author Pete Bankhead
- * @adapted by Pau Carrillo-Barberà
+ * Based on an approach by Pete Bankhead
+ * (https://forum.image.sc/t/remove-detected-objects-touching-annotations-border/49053).
+ * @author Pau Carrillo-Barberà
  */
 
-import org.locationtech.jts.geom.util.LinearComponentExtracter
-import qupath.lib.objects.PathDetectionObject
-import qupath.lib.objects.PathObject
-import qupath.lib.regions.ImagePlane
-import qupath.lib.regions.ImageRegion
-import qupath.lib.roi.ROIs
-
-import java.util.stream.Collectors
-
-import static qupath.lib.gui.scripting.QPEx.*
-
 // ── Configuration ────────────────────────────────────────────────────────────
-double distancePixels    = 1.0   // minimum distance in pixels from the image border (0 = touching)
-boolean useHierarchyRule = true  // if true, only consider detections with centroids inside the image
+def targetClassName   = null  // class name, null (all), or "" (unclassified)
+double distancePixels = 1.0   // remove objects within this distance (pixels) of the border (0 = touching)
 // ─────────────────────────────────────────────────────────────────────────────
 
-def hierarchy = getCurrentHierarchy()
 def server = getCurrentServer()
-def imageBoundsROI = ROIs.createRectangleROI(0, 0, server.getWidth(), server.getHeight(), ImagePlane.getDefaultPlane())
+double width  = server.getWidth()
+double height = server.getHeight()
 
-Collection<? extends PathObject> detections
-if (useHierarchyRule)
-    // Warning! This decides based upon centroids (the 'normal' hierarchy rule)
-    detections = hierarchy.getObjectsForRegion(PathDetectionObject.class, ImageRegion.createInstance(imageBoundsROI), null)
-else
-    // This uses bounding boxes
-    detections = hierarchy.getObjectsForROI(PathDetectionObject.class, imageBoundsROI)
-
-// We need separate line strings for each edge of the rectangle (since otherwise we get distances of zero when inside)
-def toRemove = new HashSet<PathObject>()
-def geometry = imageBoundsROI.getGeometry()
-for (def line in LinearComponentExtracter.getLines(geometry)) {
-    toRemove.addAll(
-            detections.parallelStream()
-                    .filter(d -> line.isWithinDistance(d.getROI().getGeometry(), distancePixels))
-                    .collect(Collectors.toList())
-    )
+def targets = getDetectionObjects().findAll {
+    if (targetClassName == null) return true
+    if (targetClassName == "") return it.getPathClass() == null
+    return it.getPathClass() == getPathClass(targetClassName)
 }
 
-println "Removing ${toRemove.size()} detections within ${distancePixels} pixels of the image border"
-hierarchy.removeObjects(toRemove, true)
+def toRemove = targets.findAll {
+    def r = it.getROI()
+    r.getBoundsX() <= distancePixels ||
+        r.getBoundsY() <= distancePixels ||
+        r.getBoundsX() + r.getBoundsWidth() >= width - distancePixels ||
+        r.getBoundsY() + r.getBoundsHeight() >= height - distancePixels
+}
+
+println "Removing ${toRemove.size()} of ${targets.size()} detections within ${distancePixels} pixels of the image border"
+removeObjects(toRemove, true)
+fireHierarchyUpdate()
 println "Done!"
