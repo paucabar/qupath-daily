@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata below."
+type: software
+title: "QuPath Daily Scripts"
+abstract: >-
+  A collection of QuPath Groovy scripts for everyday bioimage analysis
+  (object detection with Cellpose, StarDist and InstanSeg, export of training
+  labels, measurements, object filtering and spatial analysis), and a Python
+  template for fine-tuning Cellpose-SAM on annotations exported from QuPath.
+authors:
+  - family-names: Carrillo-Barberà
+    given-names: Pau
+    orcid: "https://orcid.org/0000-0002-6214-6238"
+repository-code: "https://github.com/paucabar/qupath-daily"
+license: MIT
+version: 1.0.0
+keywords:
+  - QuPath
+  - Groovy
+  - Cellpose-SAM
+  - StarDist
+  - InstanSeg
+  - deep learning
+  - segmentation
+  - bioimage analysis
