@@ -17,6 +17,8 @@ def cellpose = Cellpose2D.builder( pathModel )
 //        .preprocess( ImageOps.Filters.median(1) )                // List of preprocessing ImageOps to run on the images before exporting them
 //        .normalizePercentilesGlobal(0.1, 99.8, 10) // Convenience global percentile normalization. arguments are percentileMin, percentileMax, dowsample.
 //        .tileSize(1024)                  // If your GPU can take it, make larger tiles to process fewer of them. Useful for Omnipose
+                                           // Results can depend on the tile size, especially for small or sparse objects; a tile
+                                           // larger than the image (e.g. 2048) reproduces whole-image Cellpose run in Python
 //        .cellposeChannels(1,2)           // Overwrites the logic of this plugin with these two values. These will be sent directly to --chan and --chan2
 //        .cellprobThreshold(0.0)          // Threshold for the mask detection, defaults to 0.0
 //        .flowThreshold(0.4)              // Threshold for the flows, defaults to 0.4

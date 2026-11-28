@@ -62,7 +62,7 @@ def spotClassName            = "Spot"    // class given to the detected spots
 
 def channelName              = "AF488"   // channel to detect spots in (as named in Brightness & Contrast)
 
-double minDiameterMicrons    = 0.7       // smallest spot (0.4 µm = ~2.5 px at 0.158 µm/px)
+double minDiameterMicrons    = 0.7       // smallest spot diameter (0.7 µm = ~4.4 px at 0.158 µm/px)
 double maxDiameterMicrons    = 2.0       // largest spot; 3 µm² = 1.95 µm across
 int    nScales               = 6         // scales between min and max (geometric)
 

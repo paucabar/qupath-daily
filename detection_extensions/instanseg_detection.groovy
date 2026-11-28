@@ -8,6 +8,8 @@
  *
  * Runs inside the annotations of regionClassName (or the selected annotations
  * if regionClassName is null). If there are none, it runs on the whole image.
+ * Objects already inside a region are replaced by the new ones (the extension
+ * clears each region's child objects before adding its detections).
  */
 
 import qupath.ext.instanseg.core.InstanSeg
@@ -75,9 +77,11 @@ if (fullImage) {
 }
 
 println "Running InstanSeg on ${parents.size()} region(s), channels ${inputChannels}"
+def existing = parents.collectMany { it.getChildObjects() } as Set
 instanseg.detectObjects(imageData, parents)
 
-def detections = parents.collectMany { it.getChildObjects().findAll { outputObjectType == 'annotations' ? it.isAnnotation() : it.isDetection() } }
+// New objects only (never reclassify objects that were there before)
+def detections = parents.collectMany { it.getChildObjects().findAll { !(it in existing) && (outputObjectType == 'annotations' ? it.isAnnotation() : it.isDetection()) } }
 if (detectionClassName != null)
     detections.each { it.setPathClass(getPathClass(detectionClassName)) }
 if (fullImage)
