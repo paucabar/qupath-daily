@@ -1,3 +1,7 @@
+// Exports a multichannel label image with one channel per annotation (instance), for the whole image.
+// Based on the QuPath documentation example for exporting labelled images
+// (https://qupath.readthedocs.io/en/stable/docs/advanced/exporting_annotations.html).
+
 // ── Configuration ────────────────────────────────────────────────────────────
 def targetClassName = null  // class name, null (all), or "" (unclassified)
 double downsample   = 1.0

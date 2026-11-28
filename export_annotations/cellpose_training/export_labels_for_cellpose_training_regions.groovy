@@ -28,10 +28,15 @@ def instanceBuilder = new LabeledImageServer.Builder(imageData)
     .useInstanceLabels()
     .multichannelOutput(false)
 
+// The training-region annotations themselves are never labelled (with targetClassName = null they would
+// otherwise become one large object covering the whole region)
+def regionClass = getPathClass(regionClassName)
 if (targetClassName == "")
     instanceBuilder.useFilter(p -> p.isAnnotation() && p.getPathClass() == null)
 else if (targetClassName != null)
     instanceBuilder.useFilter(p -> p.isAnnotation() && p.getPathClass() == getPathClass(targetClassName))
+else
+    instanceBuilder.useFilter(p -> p.isAnnotation() && p.getPathClass() != regionClass)
 
 def instanceServer = instanceBuilder.build()
 

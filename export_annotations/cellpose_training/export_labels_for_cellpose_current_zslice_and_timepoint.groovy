@@ -1,5 +1,9 @@
 import qupath.lib.regions.RegionRequest
 
+// Exports the plane (z-slice and timepoint) currently shown in the viewer. Needs the QuPath viewer: it does not
+// work headless, and with "Run for project" every image would use the plane shown in the viewer. To export all
+// annotated planes of each image, use export_labels_for_cellpose_all_zslices_and_timepoints.groovy.
+
 // ── Configuration ────────────────────────────────────────────────────────────
 def targetClassName = "YOUR_CLASS_NAME"  // class name, null (all), or "" (unclassified)
 double downsample   = 1.0
@@ -16,6 +20,10 @@ def width  = server.getWidth()
 def height = server.getHeight()
 
 def viewer    = getCurrentViewer()
+if (viewer == null) {
+    println "ERROR: no viewer available (headless run?) - use export_labels_for_cellpose_all_zslices_and_timepoints.groovy"
+    return
+}
 def zSlice    = viewer.getImagePlane().getZ()
 def timepoint = viewer.getImagePlane().getT()
 

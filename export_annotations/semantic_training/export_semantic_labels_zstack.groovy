@@ -11,6 +11,8 @@ double downsample   = 1.0
 boolean includeBorder    = false
 int     borderThickness  = 2   // pixels at this export's own (downsampled) resolution
 int     borderLabelValue = 2   // interior = 1, border = borderLabelValue
+boolean skipEmptyPlanes  = true  // true: export only planes (z/t) that contain at least one matching annotation;
+                                 // false: also export unannotated planes as all-background labels
 // ─────────────────────────────────────────────────────────────────────────────
 
 def imageData = getCurrentImageData()
@@ -31,11 +33,26 @@ def nSlices     = server.nZSlices()
 
 def name = GeneralTools.getNameWithoutExtension(server.getMetadata().getName())
 
-for (timepoint = 0; timepoint < nTimepoints; timepoint++) {
-    for (zSlice = 0; zSlice < nSlices; zSlice++) {
-        println "Timepoint: $timepoint, Z-slice: $zSlice"
+def pathClassFilter = targetClassName == "" ? null : getPathClass(targetClassName)
+int nExported = 0, nSkipped = 0
 
-        def region = RegionRequest.createInstance(server.getPath(), downsample, 0, 0, width, height, zSlice, timepoint)
+for (int timepoint = 0; timepoint < nTimepoints; timepoint++) {
+    for (int zSlice = 0; zSlice < nSlices; zSlice++) {
+        final int z = zSlice
+        final int t = timepoint
+        def onPlane = { p ->
+            p.isAnnotation() &&
+                p.getPathClass() == pathClassFilter &&
+                p.getROI().getImagePlane().getZ() == z &&
+                p.getROI().getImagePlane().getT() == t
+        }
+        if (skipEmptyPlanes && !imageData.getHierarchy().getAnnotationObjects().any(onPlane)) {
+            nSkipped++
+            continue
+        }
+        println "Timepoint: $t, Z-slice: $z"
+
+        def region = RegionRequest.createInstance(server.getPath(), downsample, 0, 0, width, height, z, t)
 
         def labelBuilder = new LabeledImageServer.Builder(imageData)
             .backgroundLabel(0, ColorTools.BLACK)
@@ -44,7 +61,7 @@ for (timepoint = 0; timepoint < nTimepoints; timepoint++) {
             .multichannelOutput(false)
 
         if (targetClassName == "")
-            labelBuilder.addLabel((PathClass) null, 1)
+            labelBuilder.addUnclassifiedLabel(1)
         else
             labelBuilder.addLabel(targetClassName, 1)
 
@@ -54,24 +71,19 @@ for (timepoint = 0; timepoint < nTimepoints; timepoint++) {
                 .setBoundaryLabel(targetClassName + ' border', borderLabelValue)
         }
 
-        def pathClassFilter = targetClassName == "" ? null : getPathClass(targetClassName)
-        labelBuilder.useFilter(p ->
-            p.isAnnotation() &&
-            p.getPathClass() == pathClassFilter &&
-            p.getROI().getImagePlane().getZ() == zSlice &&
-            p.getROI().getImagePlane().getT() == timepoint
-        )
+        labelBuilder.useFilter(onPlane)
 
         def labelServer = labelBuilder.build()
 
-        def pathLabel = buildFilePath(labelDir, "${name}_slice${zSlice}_frame${timepoint}.tif")
-        def pathImage = buildFilePath(imageDir, "${name}_slice${zSlice}_frame${timepoint}.tif")
+        def pathLabel = buildFilePath(labelDir, "${name}_slice${z}_frame${t}.tif")
+        def pathImage = buildFilePath(imageDir, "${name}_slice${z}_frame${t}.tif")
 
         // Paired raw-image export at the SAME downsample, so image/label pairs
         // are pixel-aligned without needing to replicate QuPath's resampling downstream.
         writeImageRegion(labelServer, region, pathLabel)
         writeImageRegion(server, region, pathImage)
+        nExported++
     }
 }
 
-println "Export complete: ${nTimepoints * nSlices} slice(s) saved to '${outputDir}'."
+println "Export complete: ${nExported} plane(s) saved to '${outputDir}'" + (skipEmptyPlanes ? ", ${nSkipped} plane(s) without matching annotations skipped." : ".")
