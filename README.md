@@ -1,5 +1,7 @@
 # QuPath Daily Scripts
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24628552.svg)](https://doi.org/10.5281/zenodo.24628552)
+
 A collection of [QuPath](https://qupath.github.io/) Groovy scripts used for daily image analysis tasks, including measurement extraction, cell detection, annotation export, and spatial analysis.
 
 ---
