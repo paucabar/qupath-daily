@@ -23,6 +23,9 @@ import tifffile
 import torch
 
 
+SPLITS = ("Train", "Validation", "Test")
+
+
 def ome_meta(path):
     with tifffile.TiffFile(path) as t:
         img = t.series[0].asarray()
@@ -69,6 +72,10 @@ def main():
         unknown = [i for i in images if i not in split]
         if unknown:
             raise SystemExit(f"images missing from {args.split_csv}: {unknown}")
+        invalid = sorted({s for i, s in split.items() if i in images and s not in SPLITS})
+        if invalid:
+            raise SystemExit(f"{args.split_csv}: split values must be one of {', '.join(SPLITS)} "
+                             f"(case-sensitive), found {invalid}")
     else:
         rng = random.Random(args.seed)
         shuffled = images[:]
@@ -87,8 +94,10 @@ def main():
         if pixel_size is None:
             raise SystemExit(f"{img_path.name}: no pixel size in the file, pass --pixel-size")
         masks = tifffile.imread(mask_path)
-        _, inverse = np.unique(masks, return_inverse=True)  # 0 stays 0 (background is the smallest)
-        masks = inverse.reshape(masks.shape).astype(np.int32)
+        values, inverse = np.unique(masks, return_inverse=True)
+        masks = inverse.reshape(masks.shape).astype(np.int32)  # relabel 1..N
+        if values[0] != 0:  # no background pixels: shift so that no object becomes 0
+            masks += 1
         if masks.shape != img.shape[-2:]:
             raise SystemExit(f"{img_path.name}: image {img.shape} and mask {masks.shape} differ")
         dataset[split[image]].append({
