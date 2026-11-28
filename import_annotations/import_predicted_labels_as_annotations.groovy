@@ -16,7 +16,8 @@ import qupath.lib.regions.ImagePlane
 // run via "Run for project" across the whole project in one go: images with
 // no matching prediction file are skipped, and images that already have any
 // annotation of a class listed in skipIfClassesExist are skipped too (never
-// touches existing curated ground truth).
+// touches existing curated ground truth). Z-stacks and time-lapses are supported
+// when the prediction has the same number of z-slices and timepoints as the image.
 
 def predDir = "/path/to/predictions"
 
@@ -81,8 +82,9 @@ classSpecs.each { suffix, classSpec ->
         return
     }
 
-    if (prediction.getNSlices() != server.nZSlices()) {
-        println "SKIP ${className}: Z mismatch (prediction ${prediction.getNSlices()} vs image ${server.nZSlices()}) -- ${predictionPath}"
+    if (prediction.getNSlices() != server.nZSlices() || prediction.getNFrames() != server.nTimepoints()) {
+        println "SKIP ${className}: Z/T mismatch (prediction Z=${prediction.getNSlices()} T=${prediction.getNFrames()} vs " +
+                "image Z=${server.nZSlices()} T=${server.nTimepoints()}) -- ${predictionPath}"
         return
     }
     // Computed, not assumed -- a prediction saved at a different XY resolution
@@ -101,16 +103,21 @@ classSpecs.each { suffix, classSpec ->
     def calibration = prediction.getCalibration()
     def pathClass = PathClass.getInstance(className)
     def nSlices = prediction.getNSlices()
+    def nFrames = prediction.getNFrames()
 
+    // Private ROI Manager: never reads or clears ROIs the user has in the ImageJ ROI Manager, and works headless
+    def rm = new RoiManager(true)
+
+    for (t in 0..<nFrames) {
     for (z in 0..<nSlices) {
-        prediction.setSlice(z + 1)   // ImageJ slices are 1-indexed
-        def plane = ImagePlane.getPlane(z, 0)
+        prediction.setPosition(1, z + 1, t + 1)   // ImageJ positions are 1-indexed (channel, slice, frame)
+        def plane = ImagePlane.getPlane(z, t)
 
         def ip = prediction.getProcessor()
         ip.setThreshold(lowThresh, highThresh, ImageProcessor.NO_LUT_UPDATE)
 
         double minSize = Math.PI * Math.pow(minDiameterPixels / 2.0, 2)
-        def binaryMask = new ImagePlus("mask_z${z}_${className}", ip.createMask())
+        def binaryMask = new ImagePlus("mask_z${z}_t${t}_${className}", ip.createMask())
 
         def rt = new ResultsTable()
         int options = ParticleAnalyzer.SHOW_MASKS + ParticleAnalyzer.ADD_TO_MANAGER + ParticleAnalyzer.COMPOSITE_ROIS
@@ -118,21 +125,21 @@ classSpecs.each { suffix, classSpec ->
         def maskIp = binaryMask.getProcessor()
         maskIp.setBinaryThreshold()
         pa.setHideOutputImage(true)
+        ParticleAnalyzer.setRoiManager(rm)   // applies to the next analyze() call only, so set it for every plane
         pa.analyze(binaryMask, maskIp)
 
-        def rm = RoiManager.getInstance()
-        if (rm == null || rm.getCount() == 0) {
+        if (rm.getCount() == 0) {
             continue
         }
-        rm.setVisible(false)
         def roiList = rm.getRoisAsArray()
-        rm.close()
+        rm.reset()
 
         roiList.each { roiIJ ->
             def roi = IJTools.convertToROI(roiIJ, calibration, downsample, plane)
             allAnnotations << PathObjects.createAnnotationObject(roi, pathClass)
         }
-        println "  z=${z}: ${roiList.length} object(s)"
+        println "  z=${z}, t=${t}: ${roiList.length} object(s)"
+    }
     }
     prediction.close()
 }
